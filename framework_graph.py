@@ -200,11 +200,14 @@ VLM_API_KEY = os.environ.get("VLM_API_KEY", "sk-local-vlm")
 VLM_PROMPT = (
     "This is a frame from a screen-share / discovery call where someone may be "
     "demonstrating a workflow to be automated. Capture BOTH sensitive data and "
-    "the UI interaction state. Return STRICT JSON only:\n"
+    "the UI interaction state. Look EXPLICITLY for PASSWORDS, URLs, USERNAMES, "
+    "NAMES (people/companies), and NUMBERS (account numbers, IDs, phone numbers, "
+    "amounts) — as well as IPs, emails, API keys, tokens, connection strings, "
+    "file paths, env vars and commands. Return STRICT JSON only:\n"
     '{"caption": "<short>",'
     ' "full_text": "<verbatim on-screen text / OCR>",'
-    ' "sensitive": [{"type": "url|ip|username|password|api_key|token|'
-    'connection_string|path|env|email|command|other", "value": "<exact>"}],'
+    ' "sensitive": [{"type": "password|url|username|name|number|ip|email|'
+    'api_key|token|connection_string|path|env|command|other", "value": "<exact>"}],'
     ' "ui": {"app": "<application or website>",'
     ' "window_title": "<title-bar text>",'
     ' "cursor_xy": [x, y],'
@@ -276,8 +279,9 @@ def vlm_analyse_frames(state: FrameworkState) -> dict:
 
 # The features the VLM extracts from each frame — made visible as nodes so the
 # graph shows WHAT we are looking for (the VLM node does the actual work).
-SENSITIVE_TYPES = ["url", "ip", "username", "password", "api_key", "token",
-                   "connection_string", "path", "env", "email", "command"]
+SENSITIVE_TYPES = ["password", "url", "username", "name", "number", "ip",
+                   "email", "api_key", "token", "connection_string", "path",
+                   "env", "command"]
 UI_FIELDS = ["app", "window_title", "cursor_xy", "cursor_on", "focused_element",
              "buttons", "action"]
 
