@@ -1,0 +1,6 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "dev_framework": "./framework_graph.py:graph"
+  }
+}

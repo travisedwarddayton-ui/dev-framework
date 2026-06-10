@@ -1,0 +1,22 @@
+# generated artifacts (frames, transcripts, diagrams, dossier, chat context, wavs)
+video_test/
+run_anim/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# runtime
+*.log
+*.wav
+.env
+
+# langgraph dev runtime + generated binaries
+.langgraph_api/
+*.png
+*.svg
+*.pdf
+*.mp4
+*.gif
