@@ -271,9 +271,13 @@ def vlm_analyse_frames(state: FrameworkState) -> dict:
         except Exception as e:
             return i, {"frame": f, "error": str(e)[:160]}
 
+    done = 0
     with ThreadPoolExecutor(max_workers=VLM_WORKERS) as ex:
         for i, rec in ex.map(one, enumerate(frames)):
             out[i] = rec
+            done += 1
+            if frames and (done % 100 == 0 or done == len(frames)):
+                print(f"      analyse frames: {done}/{len(frames)}", flush=True)
     return {"frame_analyses": out}
 
 
