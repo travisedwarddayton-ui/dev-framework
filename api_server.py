@@ -189,19 +189,33 @@ def _recommendations(state: dict) -> dict:
 
         from framework_graph import CANON_BASE_URL, CANON_MODEL, VLM_API_KEY
         prompt = (
-            f"You are a senior technical consultant assessing {company} from the SCAN "
-            "FINDINGS below (its observed tech surface, hiring signal, corporate graph). "
-            "Produce a recommendations assessment you would deliver to the client. RULES: "
-            "ground EVERY recommendation in specific finding(s) and name them in 'basis'; "
-            "do NOT invent systems, data, or capabilities that aren't in the findings; if "
-            "evidence is thin, return fewer (even 1–2) rather than padding. Use categories: "
-            "integration, data-governance, consolidation, risk, opportunity. Return STRICT "
-            "JSON: {\"assessment\":\"<2-3 sentence overall technical read>\","
-            "\"recommendations\":[{\"title\":\"\",\"category\":\"\",\"priority\":"
-            "\"high|medium|low\",\"recommendation\":\"\",\"basis\":\"<finding(s) it rests "
-            "on>\"}]}.\n\nFINDINGS:\n" + "\n".join(lines))
+            f"You are a senior automation/integration consultant pitching {company}. From "
+            "the SCAN FINDINGS below, produce DIRECT, CONCRETE recommendations the client "
+            "would actually PAY FOR. Each recommendation is a SPECIFIC THING TO BUILD OR DO "
+            "(an integration, automation, consolidation, migration, or dashboard), tied to a "
+            "NAMED system from the findings and a clear business OUTCOME.\n"
+            "HARD RULES:\n"
+            "- Name the actual service (e.g. 'GoHighLevel', 'GA4', 'WordPress') — never 'all "
+            "endpoints' or 'the system'.\n"
+            "- Each rec = a buildable deliverable + the outcome (why they'd buy it: time saved, "
+            "revenue, risk removed, a capability they lack today).\n"
+            "- FORBIDDEN (unsellable fluff — NEVER output these words/ideas): 'data "
+            "governance', 'governance strategy', 'best practices', 'framework', 'ensure data "
+            "quality', 'consistency across endpoints', 'comprehensive strategy', 'improve "
+            "processes'. If a rec reads like advisory boilerplate, replace it with a concrete "
+            "build.\n"
+            "- Ground each in specific finding(s) in 'basis'. Do NOT invent systems not in the "
+            "findings. Thin evidence → fewer recs (even 1).\n"
+            "Categories: integration, automation, consolidation, migration, analytics, risk.\n"
+            "Return 3–5 recommendations, highest-value first.\n"
+            "STRICT JSON: {\"assessment\":\"<2-3 sentence concrete read of how their data/"
+            "systems actually work>\",\"recommendations\":[{\"title\":\"<the deliverable, "
+            "imperative e.g. 'Sync GoHighLevel leads into a single dashboard'>\",\"category\":"
+            "\"\",\"priority\":\"high|medium|low\",\"recommendation\":\"<what you'd build, "
+            "concretely>\",\"outcome\":\"<the business value they're buying>\",\"basis\":"
+            "\"<finding(s) it rests on>\"}]}.\n\nFINDINGS:\n" + "\n".join(lines))
         c = OpenAI(base_url=CANON_BASE_URL, api_key=VLM_API_KEY, timeout=90.0)
-        r = c.chat.completions.create(model=CANON_MODEL, temperature=0.2, max_tokens=1100,
+        r = c.chat.completions.create(model=CANON_MODEL, temperature=0.2, max_tokens=1800,
                                       messages=[{"role": "user", "content": prompt}])
         m = _re3.search(r"\{.*\}", r.choices[0].message.content or "", _re3.S)
         out = _json.loads(m.group(0)) if m else {}

@@ -309,7 +309,7 @@ function Analysis({ findings, conn, onRun }: { findings: any; conn: Conn; onRun:
   );
 }
 
-const REC_PILL: Record<string, string> = { integration: "api", "data-governance": "cloud", consolidation: "data", risk: "db", opportunity: "sub" };
+const REC_PILL: Record<string, string> = { integration: "api", automation: "sub", consolidation: "data", migration: "cloud", analytics: "data", risk: "db" };
 
 function Recommendations({ assessment, hasFindings }: { assessment: any; hasFindings: boolean }) {
   const recs = assessment?.recommendations || [];
@@ -332,6 +332,7 @@ function Recommendations({ assessment, hasFindings }: { assessment: any; hasFind
               <b>{r.title}</b>
             </div>
             <div className="rec-body">{r.recommendation}</div>
+            {r.outcome && <div className="rec-outcome">→ outcome: {r.outcome}</div>}
             {r.basis && <div className="rec-basis">↳ basis: {r.basis}</div>}
           </motion.div>
         ))}
