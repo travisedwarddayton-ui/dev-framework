@@ -289,3 +289,10 @@ body {
 .pill.own { background: rgba(154,166,255,0.14); color: var(--violet); }
 .pill.sub { background: rgba(116,247,196,0.10); color: var(--signal); }
 .pill.ma { background: rgba(245,177,76,0.14); color: var(--amber); }
+
+/* honest connection / error banners */
+.banner { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12px; line-height: 1.5; }
+.banner.err { background: rgba(255,107,107,0.10); border: 1px solid rgba(255,107,107,0.3); color: #ffb4b4; }
+.banner.warn { background: rgba(245,177,76,0.10); border: 1px solid rgba(245,177,76,0.3); color: var(--amber); }
+.banner code { font-family: var(--font-mono); font-size: 11px; background: rgba(0,0,0,0.35); padding: 1px 6px; border-radius: 5px; }
+.node.blocked .dot { background: rgba(255,107,107,0.12); border-color: var(--coral); color: var(--coral); }
