@@ -49,8 +49,16 @@ def _keep(a, b):
 # ──────────────────────────────────────────────────────────────────────
 class FrameworkState(TypedDict, total=False):
     recording: Annotated[str, _keep]            # discovery-call video
+    url: Annotated[str, _keep]                  # website to scan (optional, peer input)
     frames: Annotated[list, _keep]              # ffmpeg frame refs
     transcript: Annotated[str, _keep]           # ASR output
+    web_observations: Annotated[dict, _keep]    # raw crawl: pages/headers/dns/tls/assets/probes
+    web_findings: Annotated[dict, _merge]       # {apis, cloud_providers, data_services, databases}
+    scan_features: Annotated[dict, _merge]      # which web-scan detectors fired (visible)
+    company: Annotated[str, _keep]              # company name for job-board lookup (optional)
+    job_postings: Annotated[dict, _keep]        # raw job-board search result (postings + block state)
+    job_findings: Annotated[dict, _merge]       # {roles, tech_stack, missions} from postings
+    job_features: Annotated[dict, _merge]       # which job-scan detectors fired (visible)
     frame_analyses: Annotated[list, _keep]      # Qwen2.5-VL analysis of EVERY frame (100%)
     frame_features: Annotated[dict, _merge]     # which extraction features fired (visual)
     kg_nodes: Annotated[list, _keep]            # embedded multimodal nodes in FalkorDB
@@ -93,9 +101,20 @@ def _persist_stage(stage: str):
 # ──────────────────────────────────────────────────────────────────────
 # ❶ capture — discovery call → frames + transcript (parallel)
 # ──────────────────────────────────────────────────────────────────────
-def ingest_recording(state: FrameworkState) -> dict:
-    """Discovery-call recording is the root artifact."""
-    return {"recording": state.get("recording") or "discovery_call.mp4"}
+def ingest_sources(state: FrameworkState) -> dict:
+    """Root-artifact intake. Inputs are ADDITIVE and each optional: a
+    discovery-call `recording` and/or a website `url`. Absent sources no-op
+    downstream (the video branches fall back to placeholders; the web-scan phase
+    returns empty findings), so the representational graph still runs with
+    neither. The URL is normalised + SSRF-validated here; an unsafe/empty URL is
+    dropped (recorded as a scan error later) rather than fetched."""
+    out = {"recording": state.get("recording") or "discovery_call.mp4"}
+    raw = state.get("url")
+    if raw:
+        from web_scan import validate_url
+        norm, err = validate_url(raw, os.environ.get("SCAN_ALLOW_PRIVATE") == "1")
+        out["url"] = norm if not err else ""
+    return out
 
 
 # Real frame extraction (env-overridable). When `recording` is a real video
@@ -176,14 +195,138 @@ def extract_transcript(state: FrameworkState) -> dict:
 
 def build_capture() -> StateGraph:
     g = StateGraph(FrameworkState)
-    g.add_node("ingest_recording", ingest_recording)
+    g.add_node("ingest_sources", ingest_sources)
     g.add_node("extract_frames", extract_frames)
     g.add_node("extract_transcript", extract_transcript)
-    g.add_edge(START, "ingest_recording")
-    g.add_edge("ingest_recording", "extract_frames")       # parallel branches
-    g.add_edge("ingest_recording", "extract_transcript")
+    g.add_edge(START, "ingest_sources")
+    g.add_edge("ingest_sources", "extract_frames")         # parallel branches
+    g.add_edge("ingest_sources", "extract_transcript")
     g.add_edge("extract_frames", END)
     g.add_edge("extract_transcript", END)
+    return g.compile()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# ❶b web scan — if a `url` is given, crawl the site (bounded, same-origin,
+# SSRF-guarded) and collect its technical surface. ONE heavy node does the work
+# (`crawl_site`); the four things we look for — APIs · cloud providers · data
+# services · databases — are reified as four sibling DETECTOR nodes so the graph
+# *shows what it looks for* (Axiom IV). Each detector writes its slice of
+# `web_findings` (the disjoint-key `_merge` channel) and a ✓ into
+# `scan_features`. Every finding is grounded: {name, evidence, source}. No GPU.
+# With no url / no network it degrades to empty findings — representational-green.
+# ──────────────────────────────────────────────────────────────────────
+def crawl_site(state: FrameworkState) -> dict:
+    """Heavy node: bounded same-origin crawl of `url` → raw observations. Returns
+    an empty (well-formed) observations dict when no url is present so the four
+    detectors below are uniform and never special-case absence."""
+    url = state.get("url")
+    if not url:
+        return {"web_observations": {"start_url": None, "pages": [],
+                "asset_hosts": [], "endpoints": [], "conn_strings": [],
+                "dns": {}, "tls": {}, "api_probes": {}, "errors": ["no url provided"]}}
+    from web_scan import crawl
+    return {"web_observations": crawl(url)}
+
+
+# The four detector categories — the reified taxonomy (Axiom IV). Each maps to a
+# function in web_scan.py and the `web_findings` key it populates.
+WEB_DETECTORS = [
+    ("detect APIs", "apis", "detect_apis"),
+    ("detect cloud providers", "cloud_providers", "detect_cloud_providers"),
+    ("detect data services", "data_services", "detect_data_services"),
+    ("detect databases", "databases", "detect_databases"),
+]
+
+
+def _make_detector(key: str, fn_name: str):
+    """One detector = one node. Grounded extraction over `web_observations` into
+    `web_findings[key]`; records that it fired in `scan_features`."""
+    def detector(state: FrameworkState) -> dict:
+        import web_scan
+        obs = state.get("web_observations") or {}
+        findings = getattr(web_scan, fn_name)(obs)
+        return {"web_findings": {key: findings},
+                "scan_features": {key: "✓"}}
+    return detector
+
+
+def build_web_scan() -> StateGraph:
+    """crawl_site (heavy) → 4 sibling detector nodes (visible taxonomy) → END.
+        START → crawl_site ─┬→ detect APIs            → END
+                            ├→ detect cloud providers → END
+                            ├→ detect data services   → END
+                            └→ detect databases       → END
+    """
+    g = StateGraph(FrameworkState)
+    g.add_node("crawl_site", crawl_site)
+    g.add_edge(START, "crawl_site")
+    for label, key, fn_name in WEB_DETECTORS:
+        g.add_node(label, _make_detector(key, fn_name))
+        g.add_edge("crawl_site", label)
+        g.add_edge(label, END)
+    return g.compile()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# ❶c job scan — what is the company hiring for? Job postings are dense
+# technical signal (required stacks, infra, data stores). Discover the company
+# (from the web scan or an explicit `company`), pull its postings from the job
+# board (Indeed search path; logic in job_scan.py, pluggable backend), and mine
+# them. The three things asked for — ROLES · TECH STACKS · POSITION MISSION —
+# are reified as sibling detector nodes (Axiom IV). No GPU. Fails gracefully:
+# a bot-challenge → blocked flag + empty findings, never fabricated. With no
+# discoverable company it no-ops — representational-green.
+# ──────────────────────────────────────────────────────────────────────
+JOB_MAX_POSTINGS = int(os.environ.get("JOB_MAX_POSTINGS", "15"))
+
+
+def fetch_job_postings(state: FrameworkState) -> dict:
+    """Heavy node: resolve the company, query the job board, return raw postings.
+    Empty (well-formed) result when no company is discoverable."""
+    import job_scan
+    from web_scan import _cfg
+    company = state.get("company") or job_scan.derive_company(
+        state.get("url", ""), state.get("web_observations") or {})
+    if not company:
+        return {"job_postings": {"company": None, "postings": [], "blocked": False,
+                                 "note": "no company discoverable"}}
+    return {"job_postings": job_scan.search(company, _cfg(), JOB_MAX_POSTINGS)}
+
+
+# The three detector categories asked for, each mapping to a job_scan function
+# and the job_findings key it populates.
+JOB_DETECTORS = [
+    ("extract roles", "roles", "extract_roles"),
+    ("extract tech stack", "tech_stack", "extract_tech_stack"),
+    ("extract position mission", "missions", "extract_position_mission"),
+]
+
+
+def _make_job_detector(key: str, fn_name: str):
+    """One detector = one node. Grounded extraction over the postings into
+    job_findings[key]; records that it fired in job_features."""
+    def detector(state: FrameworkState) -> dict:
+        import job_scan
+        postings = (state.get("job_postings") or {}).get("postings", [])
+        return {"job_findings": {key: getattr(job_scan, fn_name)(postings)},
+                "job_features": {key: "✓"}}
+    return detector
+
+
+def build_job_scan() -> StateGraph:
+    """fetch_job_postings (heavy) → 3 sibling detectors (visible taxonomy) → END.
+        START → fetch_job_postings ─┬→ extract roles            → END
+                                    ├→ extract tech stack       → END
+                                    └→ extract position mission → END
+    """
+    g = StateGraph(FrameworkState)
+    g.add_node("fetch_job_postings", fetch_job_postings)
+    g.add_edge(START, "fetch_job_postings")
+    for label, key, fn_name in JOB_DETECTORS:
+        g.add_node(label, _make_job_detector(key, fn_name))
+        g.add_edge("fetch_job_postings", label)
+        g.add_edge(label, END)
     return g.compile()
 
 
@@ -753,6 +896,30 @@ def gather_evidence(state: FrameworkState) -> dict:
         parts.append("UI ACTIONS (distinct):\n- " + "\n- ".join(actions[:40]))
     if secrets:
         parts.append("SENSITIVE SHOWN:\n- " + "\n- ".join(secrets[:40]))
+    # Web-scan findings become evidence too, so the canonical assembly maps the
+    # discovered APIs / cloud / data services / databases onto canonical entity
+    # types (System / DataSource / Dataset / Transformation / Control) and into
+    # the supply chain — the scan feeds the deliverable, it is not a dead-end.
+    wf = state.get("web_findings") or {}
+    web_lines = []
+    for cat in ("apis", "cloud_providers", "data_services", "databases"):
+        for f in (wf.get(cat) or [])[:20]:
+            web_lines.append(f"[{cat}] {f.get('name')} — {f.get('evidence')} "
+                             f"({f.get('source')})")
+    if web_lines:
+        parts.append("WEBSITE TECHNICAL SURFACE (scanned):\n- " + "\n- ".join(web_lines))
+    # Job postings are dense technical evidence: roles being hired, the tech stack
+    # named in the JDs, and each position's mission — all feed the canonical model.
+    jf = state.get("job_findings") or {}
+    job_lines = []
+    for r in (jf.get("roles") or [])[:15]:
+        job_lines.append(f"[role] {r.get('role')} — {r.get('evidence')}")
+    for t in (jf.get("tech_stack") or [])[:30]:
+        job_lines.append(f"[stack:{t.get('category')}] {t.get('tech')} — \"{t.get('evidence')}\"")
+    for m in (jf.get("missions") or [])[:8]:
+        job_lines.append(f"[mission] {m.get('role')}: {m.get('evidence')}")
+    if job_lines:
+        parts.append("HIRING / JOB-POSTING SIGNAL:\n- " + "\n- ".join(job_lines))
     return {"evidence_bundle": ("\n\n".join(parts) or "(no evidence)")[:16000]}
 
 
@@ -898,6 +1065,8 @@ def assemble_chat_context(state: FrameworkState) -> dict:
         "canonical_entities": state.get("canonical_entities") or {},
         "value_stream": state.get("value_stream") or {},
         "supply_chain": state.get("supply_chain") or [],
+        "web_findings": state.get("web_findings") or {},
+        "job_findings": state.get("job_findings") or {},
         "transcript_excerpt": (state.get("transcript") or "")[:3500],
     }
     path = os.path.join(os.path.dirname(__file__), "video_test", "chat_context.json")
@@ -950,6 +1119,8 @@ def persist_langgraphs(state: FrameworkState) -> dict:
 # and the swap-aware run-orchestrator (orchestrate.py).
 PHASES = [
     ("capture", build_capture),
+    ("web scan", build_web_scan),
+    ("job scan", build_job_scan),
     ("embed", build_embed),
     ("analyse frames", build_analyse_frames),
     ("principles", build_principles),
