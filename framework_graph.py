@@ -55,10 +55,14 @@ class FrameworkState(TypedDict, total=False):
     web_observations: Annotated[dict, _keep]    # raw crawl: pages/headers/dns/tls/assets/probes
     web_findings: Annotated[dict, _merge]       # {apis, cloud_providers, data_services, databases}
     scan_features: Annotated[dict, _merge]      # which web-scan detectors fired (visible)
-    company: Annotated[str, _keep]              # company name for job-board lookup (optional)
+    company: Annotated[str, _keep]              # company name for job/corporate lookup (optional)
     job_postings: Annotated[dict, _keep]        # raw job-board search result (postings + block state)
     job_findings: Annotated[dict, _merge]       # {roles, tech_stack, missions} from postings
     job_features: Annotated[dict, _merge]       # which job-scan detectors fired (visible)
+    corporate_raw: Annotated[dict, _keep]       # raw corporate-graph result (wikidata/news/filings)
+    corporate_findings: Annotated[dict, _merge] # {ownership, subsidiaries, ma_events}
+    corporate_targets: Annotated[list, _keep]   # related-entity domains = NEW scan surfaces (fan-out)
+    corp_features: Annotated[dict, _merge]      # which corporate-scan detectors fired (visible)
     frame_analyses: Annotated[list, _keep]      # Qwen2.5-VL analysis of EVERY frame (100%)
     frame_features: Annotated[dict, _merge]     # which extraction features fired (visual)
     kg_nodes: Annotated[list, _keep]            # embedded multimodal nodes in FalkorDB
@@ -326,6 +330,62 @@ def build_job_scan() -> StateGraph:
     for label, key, fn_name in JOB_DETECTORS:
         g.add_node(label, _make_job_detector(key, fn_name))
         g.add_edge("fetch_job_postings", label)
+        g.add_edge(label, END)
+    return g.compile()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# ❶d corporate scan — the M&A / corporate-graph surface. Ownership and M&A are
+# requirements signal (integration / migration / consolidation) AND a surface
+# expander: every parent / subsidiary / acquired entity is itself a new company
+# to scan (its domain → corporate_targets, which can fan back into web/job scan).
+# Free authoritative sources (Wikidata + GDELT news + SEC EDGAR); logic in
+# corporate_scan.py; no GPU. Three reified detectors (ownership · subsidiaries ·
+# M&A events). Empty + graceful when the company isn't notable/public.
+# ──────────────────────────────────────────────────────────────────────
+def fetch_corporate(state: FrameworkState) -> dict:
+    """Heavy node: resolve the company and query the corporate-graph sources.
+    Also emits related-entity domains as NEW scan targets (the recursive surface)."""
+    import corporate_scan
+    import job_scan
+    from web_scan import _cfg
+    company = state.get("company") or job_scan.derive_company(
+        state.get("url", ""), state.get("web_observations") or {})
+    if not company:
+        return {"corporate_raw": {"company": None, "wikidata": {"relations": []},
+                                  "news": [], "filings": []}, "corporate_targets": []}
+    raw = corporate_scan.search(company, _cfg())
+    return {"corporate_raw": raw, "corporate_targets": corporate_scan.scan_targets(raw)}
+
+
+CORP_DETECTORS = [
+    ("detect ownership", "ownership", "detect_ownership"),
+    ("detect subsidiaries", "subsidiaries", "detect_subsidiaries"),
+    ("detect M&A events", "ma_events", "detect_ma_events"),
+]
+
+
+def _make_corp_detector(key: str, fn_name: str):
+    def detector(state: FrameworkState) -> dict:
+        import corporate_scan
+        raw = state.get("corporate_raw") or {}
+        return {"corporate_findings": {key: getattr(corporate_scan, fn_name)(raw)},
+                "corp_features": {key: "✓"}}
+    return detector
+
+
+def build_corporate_scan() -> StateGraph:
+    """fetch_corporate (heavy) → 3 sibling detectors (visible taxonomy) → END.
+        START → fetch_corporate ─┬→ detect ownership    → END
+                                 ├→ detect subsidiaries → END
+                                 └→ detect M&A events   → END
+    """
+    g = StateGraph(FrameworkState)
+    g.add_node("fetch_corporate", fetch_corporate)
+    g.add_edge(START, "fetch_corporate")
+    for label, key, fn_name in CORP_DETECTORS:
+        g.add_node(label, _make_corp_detector(key, fn_name))
+        g.add_edge("fetch_corporate", label)
         g.add_edge(label, END)
     return g.compile()
 
@@ -920,6 +980,18 @@ def gather_evidence(state: FrameworkState) -> dict:
         job_lines.append(f"[mission] {m.get('role')}: {m.get('evidence')}")
     if job_lines:
         parts.append("HIRING / JOB-POSTING SIGNAL:\n- " + "\n- ".join(job_lines))
+    # Corporate graph: ownership + subsidiaries (each a related data universe) +
+    # M&A events — integration/migration/consolidation requirement signal.
+    cf = state.get("corporate_findings") or {}
+    corp_lines = []
+    for o in (cf.get("ownership") or [])[:6]:
+        corp_lines.append(f"[{o.get('relation')}] {o.get('entity')} — {o.get('evidence')}")
+    for s in (cf.get("subsidiaries") or [])[:15]:
+        corp_lines.append(f"[subsidiary] {s.get('entity')} — {s.get('evidence')}")
+    for m in (cf.get("ma_events") or [])[:10]:
+        corp_lines.append(f"[{m.get('relation')}] {m.get('evidence')}")
+    if corp_lines:
+        parts.append("CORPORATE GRAPH / M&A:\n- " + "\n- ".join(corp_lines))
     return {"evidence_bundle": ("\n\n".join(parts) or "(no evidence)")[:16000]}
 
 
@@ -1067,6 +1139,7 @@ def assemble_chat_context(state: FrameworkState) -> dict:
         "supply_chain": state.get("supply_chain") or [],
         "web_findings": state.get("web_findings") or {},
         "job_findings": state.get("job_findings") or {},
+        "corporate_findings": state.get("corporate_findings") or {},
         "transcript_excerpt": (state.get("transcript") or "")[:3500],
     }
     path = os.path.join(os.path.dirname(__file__), "video_test", "chat_context.json")
@@ -1121,6 +1194,7 @@ PHASES = [
     ("capture", build_capture),
     ("web scan", build_web_scan),
     ("job scan", build_job_scan),
+    ("corporate scan", build_corporate_scan),
     ("embed", build_embed),
     ("analyse frames", build_analyse_frames),
     ("principles", build_principles),

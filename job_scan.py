@@ -23,7 +23,7 @@ from urllib.parse import quote_plus, urlsplit
 import web_scan
 
 
-JOBS_BACKEND = os.environ.get("JOBS_BACKEND", "indeed")     # pluggable backend id
+JOBS_BACKEND = os.environ.get("JOBS_BACKEND", "auto")  # auto = ATS (full JDs) → Indeed fallback
 INDEED_DOMAIN = os.environ.get("INDEED_DOMAIN", "www.indeed.com")
 _BLOCK_MARKERS = ("just a moment", "verify you are human", "additional verification",
                   "unusual traffic", "px-captcha", "are you a robot", "/challenge-platform")
@@ -132,12 +132,22 @@ def _norm(s: str) -> str:
 
 
 def search(company: str, cfg: dict, max_postings: int) -> dict:
-    """Render the Indeed search for `company`, return parsed postings (best-effort
-    full descriptions; falls back to the search snippet when detail pages are
-    challenged). Pluggable: only the `indeed` backend is wired today."""
-    if JOBS_BACKEND != "indeed":
-        return {"backend": JOBS_BACKEND, "blocked": False, "error":
-                f"backend '{JOBS_BACKEND}' not implemented", "postings": []}
+    """Pull a company's postings. Pluggable backend (`JOBS_BACKEND`):
+      • ats    — Greenhouse/Lever/Ashby public APIs → FULL structured JDs (best;
+                 ToS-clean; what the tech-stack/mission detectors actually need).
+      • indeed — headless-Chromium render of the search path (roles+snippets
+                 reliable; Indeed walls off full JDs behind a bot check).
+      • auto   — try ats first, fall back to indeed."""
+    if JOBS_BACKEND in ("ats", "auto"):
+        res = ats_search(company, cfg, max_postings)
+        if res["postings"] or JOBS_BACKEND == "ats":
+            return res
+        # auto: no ATS board found → fall through to Indeed
+    return _indeed_search(company, cfg, max_postings)
+
+
+def _indeed_search(company: str, cfg: dict, max_postings: int) -> dict:
+    """Indeed backend — headless render of the /jobs?q= search path."""
     from playwright.sync_api import sync_playwright
 
     q = quote_plus(f'"{company}"')
@@ -181,14 +191,31 @@ def search(company: str, cfg: dict, max_postings: int) -> dict:
                 kept.append(c)
                 if len(kept) >= max_postings:
                     break
+            # FULL job descriptions via Indeed's own /rpc/jobdescs endpoint,
+            # called IN-SESSION from the search page that already passed the bot
+            # check. The /viewjob detail pages are Cloudflare-blocked, but this
+            # internal RPC (the same one the results page uses to fill its side
+            # panel) is reachable with the session cookies — so we get the full
+            # JD text the tech-stack/mission detectors need, not just snippets.
+            jks = [c["jobkey"] for c in kept if c.get("jobkey")]
+            descs = {}
+            if jks:
+                try:
+                    descs = pg.evaluate(
+                        """async (jks) => { try {
+                            const r = await fetch('/rpc/jobdescs?jks=' + jks.join(','),
+                                { headers: { accept: 'application/json' } });
+                            return r.ok ? await r.json() : null;
+                        } catch (e) { return null; } }""", jks) or {}
+                except Exception:
+                    descs = {}
             pg.close()
             for c in kept:
-                url = (f"https://{INDEED_DOMAIN}/viewjob?jk={c['jobkey']}"
-                       if c.get("jobkey") else c.get("url", ""))
-                desc = _fetch_description(ctx, url, cfg) if url else ""
-                c["url"] = url
-                c["description"] = desc or c.get("snippet", "")
-                c["description_blocked"] = (desc is None)
+                full = _norm(_TAG_RE.sub(" ", descs.get(c.get("jobkey", ""), "") or ""))
+                c["url"] = (f"https://{INDEED_DOMAIN}/viewjob?jk={c['jobkey']}"
+                            if c.get("jobkey") else c.get("url", ""))
+                c["description"] = full or c.get("snippet", "")
+                c["description_blocked"] = not full
                 result["postings"].append(c)
         except Exception as e:
             result["error"] = str(e).splitlines()[0][:140]
@@ -277,3 +304,93 @@ def extract_position_mission(postings: list) -> list:
             out.append({"role": role, "evidence": text,
                         "source": p.get("url") or "Indeed posting"})
     return out
+
+
+# ── ATS backend — full structured JDs from public ATS APIs (no auth) ────────
+import html as _html
+import json as _json
+import urllib.error
+import urllib.request
+
+
+def _http_json(url: str, cfg: dict):
+    req = urllib.request.Request(url, headers={"User-Agent": cfg["user_agent"],
+                                               "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=cfg["timeout"]) as r:
+            return _json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def _ats_slugs(company: str) -> list:
+    """Candidate board slugs from a company name (general, no hardcoding)."""
+    flat = re.sub(r"[^a-z0-9]+", "", company.lower())
+    hyph = re.sub(r"[^a-z0-9]+", "-", company.lower()).strip("-")
+    nosuffix = re.sub(r"\b(inc|llc|ltd|corp|co|group|holdings|technologies)\b", "",
+                      company.lower())
+    flat2 = re.sub(r"[^a-z0-9]+", "", nosuffix)
+    return list(dict.fromkeys([s for s in (flat, hyph, flat2) if s]))
+
+
+def _post(role, company, location, desc, url, jk) -> dict:
+    return {"role": role or "", "company": company, "location": location or "",
+            "description": _norm(_TAG_RE.sub(" ", desc or "")), "url": url or "",
+            "jobkey": str(jk or ""), "snippet": "", "description_blocked": False}
+
+
+def _greenhouse(slug: str, cfg: dict) -> list:
+    d = _http_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true", cfg)
+    out = []
+    for j in (d or {}).get("jobs", []) or []:
+        out.append(_post(j.get("title"), slug, (j.get("location") or {}).get("name"),
+                         _html.unescape(j.get("content", "") or ""),
+                         j.get("absolute_url"), j.get("id")))
+    return out
+
+
+def _lever(slug: str, cfg: dict) -> list:
+    d = _http_json(f"https://api.lever.co/v0/postings/{slug}?mode=json", cfg)
+    if not isinstance(d, list):
+        return []
+    out = []
+    for j in d:
+        cat = j.get("categories") or {}
+        out.append(_post(j.get("text"), slug, cat.get("location"),
+                         j.get("descriptionPlain") or j.get("description"),
+                         j.get("hostedUrl"), j.get("id")))
+    return out
+
+
+def _ashby(slug: str, cfg: dict) -> list:
+    d = _http_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=false", cfg)
+    out = []
+    for j in (d or {}).get("jobs", []) or []:
+        out.append(_post(j.get("title"), slug, j.get("locationName") or j.get("location"),
+                         j.get("descriptionPlain") or j.get("descriptionHtml"),
+                         j.get("jobUrl"), j.get("id")))
+    return out
+
+
+ATS_PROVIDERS = [("greenhouse", _greenhouse), ("lever", _lever), ("ashby", _ashby)]
+
+
+def ats_search(company: str, cfg: dict, max_postings: int, slug: str | None = None) -> dict:
+    """Find the company's ATS board (explicit slug, env JOBS_ATS_SLUG, or derived
+    from the name) and pull FULL postings from the first provider that answers."""
+    result = {"backend": "ats", "company": company, "provider": None,
+              "blocked": False, "postings": [], "error": None}
+    slug = slug or os.environ.get("JOBS_ATS_SLUG")
+    slugs = [slug] if slug else _ats_slugs(company)
+    for s in slugs:
+        for name, fn in ATS_PROVIDERS:
+            try:
+                posts = fn(s, cfg)
+            except Exception:
+                posts = []
+            if posts:
+                result["provider"] = f"{name}:{s}"
+                result["postings"] = posts[:max_postings]
+                return result
+    result["error"] = "no public ATS board (greenhouse/lever/ashby) for slug(s): " + ", ".join(slugs)
+    return result
