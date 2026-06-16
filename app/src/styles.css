@@ -356,3 +356,20 @@ body {
 .chip.hit b { color: var(--signal); }
 .chip.zero { background: var(--surface); color: var(--text-faint); }
 .chip.zero b { color: var(--text-faint); }
+
+/* recommendations assessment (synthesized from real findings) */
+.assess-overall { font-family: var(--font-display); font-size: 21px; line-height: 1.35; color: var(--text);
+  margin-bottom: 20px; max-width: 60ch; }
+.recs { display: flex; flex-direction: column; gap: 12px; }
+.rec { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  background: linear-gradient(180deg, var(--surface), var(--ink-2)); }
+.rec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+.rec-head b { font-size: 14px; }
+.prio { font-family: var(--font-mono); font-size: 9px; letter-spacing: .1em; text-transform: uppercase;
+  padding: 3px 7px; border-radius: 5px; }
+.prio.high { background: rgba(255,107,107,0.14); color: var(--coral); }
+.prio.medium { background: rgba(245,177,76,0.14); color: var(--amber); }
+.prio.low { background: var(--surface-2); color: var(--text-faint); }
+.rec-body { font-size: 13px; color: var(--text-dim); line-height: 1.55; }
+.rec-basis { font-family: var(--font-mono); font-size: 10px; color: var(--text-faint); margin-top: 8px;
+  letter-spacing: .03em; padding-top: 7px; border-top: 1px solid var(--line); }

@@ -159,10 +159,64 @@ def _summarize_flows(nodes: list) -> None:
         pass  # honest: no summary rather than a fabricated one
 
 
+def _recommendations(state: dict) -> dict:
+    """Synthesize a consultant's recommendations assessment from the REAL findings.
+    Every recommendation must cite the finding it rests on; the prompt forbids
+    inventing systems/data not present. Returns {} if there's nothing to assess or
+    the model is offline — never a fabricated assessment."""
+    web = state.get("web_findings") or {}
+    job = state.get("job_findings") or {}
+    corp = state.get("corporate_findings") or {}
+    lines = []
+    for cat in ("apis", "cloud_providers", "data_services", "databases"):
+        for f in (web.get(cat) or [])[:12]:
+            lines.append(f"[{cat}] {f.get('name')}: {f.get('evidence')}")
+    for r in (job.get("roles") or [])[:8]:
+        lines.append(f"[hiring-role] {r.get('role')}")
+    for t in (job.get("tech_stack") or [])[:15]:
+        lines.append(f"[jd-tech/{t.get('category')}] {t.get('tech')}")
+    for k in ("ownership", "subsidiaries", "ma_events"):
+        for c in (corp.get(k) or [])[:6]:
+            lines.append(f"[{k}] {c.get('entity')}: {c.get('evidence')}")
+    if not lines:
+        return {}
+    company = state.get("company") or state.get("url") or "the company"
+    try:
+        import json as _json
+        import re as _re3
+
+        from openai import OpenAI
+
+        from framework_graph import CANON_BASE_URL, CANON_MODEL, VLM_API_KEY
+        prompt = (
+            f"You are a senior technical consultant assessing {company} from the SCAN "
+            "FINDINGS below (its observed tech surface, hiring signal, corporate graph). "
+            "Produce a recommendations assessment you would deliver to the client. RULES: "
+            "ground EVERY recommendation in specific finding(s) and name them in 'basis'; "
+            "do NOT invent systems, data, or capabilities that aren't in the findings; if "
+            "evidence is thin, return fewer (even 1–2) rather than padding. Use categories: "
+            "integration, data-governance, consolidation, risk, opportunity. Return STRICT "
+            "JSON: {\"assessment\":\"<2-3 sentence overall technical read>\","
+            "\"recommendations\":[{\"title\":\"\",\"category\":\"\",\"priority\":"
+            "\"high|medium|low\",\"recommendation\":\"\",\"basis\":\"<finding(s) it rests "
+            "on>\"}]}.\n\nFINDINGS:\n" + "\n".join(lines))
+        c = OpenAI(base_url=CANON_BASE_URL, api_key=VLM_API_KEY, timeout=90.0)
+        r = c.chat.completions.create(model=CANON_MODEL, temperature=0.2, max_tokens=1100,
+                                      messages=[{"role": "user", "content": prompt}])
+        m = _re3.search(r"\{.*\}", r.choices[0].message.content or "", _re3.S)
+        out = _json.loads(m.group(0)) if m else {}
+        if isinstance(out.get("recommendations"), list):
+            return out
+    except Exception:
+        pass
+    return {}
+
+
 def _findings(state: dict) -> dict:
     """Read findings straight from the live state — real or empty, never faked."""
     return {
         "flow": _flow(state),
+        "assessment": _recommendations(state),
         "web": state.get("web_findings") or {},
         "job": state.get("job_findings") or {},
         "corporate": state.get("corporate_findings") or {},

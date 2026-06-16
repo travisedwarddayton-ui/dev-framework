@@ -300,7 +300,42 @@ function Analysis({ findings, conn, onRun }: { findings: any; conn: Conn; onRun:
         <div className="sec"><h2>Information flow<span className="rule" /></h2>
           <DataFlow flow={flow} />
         </div>
+
+        <div className="sec"><h2>Recommendations assessment<span className="rule" /></h2>
+          <Recommendations assessment={findings.assessment} hasFindings={(flow.nodes || []).length > 1} />
+        </div>
       </motion.div>
     </div>
+  );
+}
+
+const REC_PILL: Record<string, string> = { integration: "api", "data-governance": "cloud", consolidation: "data", risk: "db", opportunity: "sub" };
+
+function Recommendations({ assessment, hasFindings }: { assessment: any; hasFindings: boolean }) {
+  const recs = assessment?.recommendations || [];
+  if (!recs.length) {
+    return <div className="negative" style={{ margin: 0 }}>
+      <div className="neg-body">{hasFindings
+        ? "Assessment requires the model service (assemble/synthesis) — it was offline for this run, so no recommendations are shown rather than fabricated ones."
+        : "No findings to assess yet — run an analysis with a target that returns signal."}</div>
+    </div>;
+  }
+  return (
+    <>
+      {assessment.assessment && <div className="assess-overall">{assessment.assessment}</div>}
+      <div className="recs">
+        {recs.map((r: any, i: number) => (
+          <motion.div className="rec" key={i} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.06, 0.5) }}>
+            <div className="rec-head">
+              <span className={`pill ${REC_PILL[r.category] || "data"}`}>{r.category}</span>
+              <span className={`prio ${r.priority}`}>{r.priority}</span>
+              <b>{r.title}</b>
+            </div>
+            <div className="rec-body">{r.recommendation}</div>
+            {r.basis && <div className="rec-basis">↳ basis: {r.basis}</div>}
+          </motion.div>
+        ))}
+      </div>
+    </>
   );
 }
