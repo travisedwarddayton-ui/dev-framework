@@ -296,3 +296,44 @@ body {
 .banner.warn { background: rgba(245,177,76,0.10); border: 1px solid rgba(245,177,76,0.3); color: var(--amber); }
 .banner code { font-family: var(--font-mono); font-size: 11px; background: rgba(0,0,0,0.35); padding: 1px 6px; border-radius: 5px; }
 .node.blocked .dot { background: rgba(255,107,107,0.12); border-color: var(--coral); color: var(--coral); }
+
+/* ============================================================
+   DATA FLOW DIAGRAM (analysis centerpiece) — origin → discovered
+   systems, labelled connectors, forensic node detail
+   ============================================================ */
+.dfd { display: grid; grid-template-columns: 264px 44px 1fr; align-items: center; }
+.dfd-src { position: sticky; top: 8px; }
+.dfd-count { font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-faint); margin-top: 10px; text-align: center; }
+.dfd-fan { align-self: stretch; }
+.dfd-fan svg { width: 100%; height: 100%; }
+.dfd-fan path { stroke: var(--line-strong); stroke-width: 1; fill: none; }
+.dfd-targets { display: flex; flex-direction: column; gap: 14px; }
+.dfd-row { display: grid; grid-template-columns: 132px 1fr; align-items: center; }
+
+/* labelled connector */
+.dfd-link { position: relative; height: 38px; }
+.dfd-link::before { content: ""; position: absolute; left: 0; right: 6px; top: 50%; height: 1px;
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 5px, transparent 5px 9px); }
+.dfd-link::after { content: ""; position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  border: 4px solid transparent; border-left-color: var(--signal); }
+.elabel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  background: var(--ink-2); padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px;
+  font-family: var(--font-mono); font-size: 9.5px; color: var(--signal); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+
+/* node cards */
+.dfd-node { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  background: linear-gradient(180deg, var(--surface), var(--ink-2)); }
+.dfd-src .dfd-node { border-color: rgba(154,166,255,0.4); box-shadow: 0 0 24px rgba(154,166,255,0.12); }
+.dfd-node.api { border-left: 2px solid var(--signal); }
+.dfd-node.data { border-left: 2px solid var(--amber); }
+.dfd-node.db { border-left: 2px solid var(--coral); }
+.dfd-node.cloud { border-left: 2px solid var(--violet); }
+.dfd-node.sub { border-left: 2px solid var(--signal-deep); }
+.dfd-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+.dfd-head b { font-size: 13.5px; }
+.dfd-detail { display: flex; flex-direction: column; gap: 4px; margin-bottom: 7px; }
+.dfd-detail .dl { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); line-height: 1.45; word-break: break-all;
+  padding-left: 9px; border-left: 1px solid var(--line); }
+.dfd-node .src { font-family: var(--font-mono); font-size: 9px; color: var(--text-faint); letter-spacing: .04em; }
+.pill.origin { background: rgba(154,166,255,0.16); color: var(--violet); }
+.pill.entity { background: rgba(116,247,196,0.10); color: var(--signal); }

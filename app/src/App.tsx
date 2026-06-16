@@ -223,56 +223,63 @@ export default function App() {
   );
 }
 
-/* ── analysis: rendered ONLY from real backend state. No fabricated prose. ── */
+/* ── analysis: a DATA FLOW DIAGRAM rendered from real captured flows. ── */
+const PILL_FOR: Record<string, string> = { origin: "own", api: "api", data: "data", db: "db", cloud: "cloud", sub: "sub", entity: "data" };
+
+function NodeCard({ n }: { n: any }) {
+  return (
+    <div className={`dfd-node ${n.type}`}>
+      <div className="dfd-head"><span className={`pill ${PILL_FOR[n.type] || "data"}`}>{n.type}</span><b>{n.label}</b></div>
+      <div className="dfd-detail">{(n.detail || []).map((d: string, i: number) => <div key={i} className="dl">{d}</div>)}</div>
+      <div className="src">↳ {n.source}</div>
+    </div>
+  );
+}
+
+function DataFlow({ flow }: { flow: any }) {
+  const byId: Record<string, any> = Object.fromEntries((flow.nodes || []).map((n: any) => [n.id, n]));
+  const origin = byId["origin"];
+  const fromOrigin = (flow.edges || []).filter((e: any) => e.from === "origin");
+  const canon = (flow.edges || []).filter((e: any) => e.from !== "origin");
+  if (!origin || !fromOrigin.length)
+    return <div className="negative" style={{ margin: 0 }}><div className="neg-body">No data flows captured for this target yet.</div></div>;
+  return (
+    <div className="dfd">
+      <div className="dfd-src">
+        <NodeCard n={origin} />
+        <div className="dfd-count">{fromOrigin.length} flows observed</div>
+      </div>
+      <div className="dfd-fan"><svg viewBox="0 0 40 100" preserveAspectRatio="none"><path d="M0 50 H40" /></svg></div>
+      <div className="dfd-targets">
+        {fromOrigin.map((e: any, i: number) => (
+          <motion.div className="dfd-row" key={i} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: Math.min(i * 0.05, 0.6) }}>
+            <div className="dfd-link"><span className="elabel">{e.label}{e.extra ? ` +${e.extra}` : ""}</span></div>
+            <NodeCard n={byId[e.to]} />
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Analysis({ findings, conn, onRun }: { findings: any; conn: Conn; onRun: () => void }) {
   if (!findings) {
     return <div className="analysis"><div className="empty" style={{ margin: "80px auto", maxWidth: 460 }}>
-      {conn === "offline" ? "Backend not connected — nothing to synthesize." : <>No run yet. Start one from the <b style={{ color: "var(--signal)", cursor: "pointer" }} onClick={onRun}>console</b>.</>}
+      {conn === "offline" ? "Backend not connected — nothing to map." : <>No run yet. Start one from the <b style={{ color: "var(--signal)", cursor: "pointer" }} onClick={onRun}>console</b>.</>}
     </div></div>;
   }
+  const flow = findings.flow || { nodes: [], edges: [] };
   const ents = findings.canonical_entities || {};
   const entKeys = Object.keys(ents).filter((k) => (ents[k] || []).length);
-  const chain = findings.supply_chain || [];
-  const inv = [
-    ...webCards(findings.web).map((f) => ({ layer: f.k, val: f.name })),
-    ...jobCards(findings.job).filter((c) => c.k !== "role").map((f) => ({ layer: "jd-tech", val: f.name })),
-  ];
-  const corp = corpCards(findings.corporate);
-  const synthOffline = entKeys.length === 0;
-
   return (
     <div className="analysis">
       <motion.div className="report" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-        <div className="kicker">// synthesized technical analysis</div>
-        <div className="confidence" style={{ marginBottom: 30 }}>
-          {synthOffline ? <>Canonical synthesis (assemble-canonical-model) <b>did not run</b> — the model service was offline this run. Showing the <em>real evidence rollup</em> below; no thesis is fabricated.</>
-            : <>Synthesized from the live canonical model.</>}
+        <div className="kicker">// data flow diagram · forensic</div>
+        <div className="confidence" style={{ marginBottom: 26 }}>
+          Each node is a discovered system; each edge is an <em>observed</em> data flow, labelled with the actual request. Built from live captures{entKeys.length ? " + the canonical model" : " (canonical synthesis offline this run — flows shown are the real observed ones)"}.
         </div>
-
-        {entKeys.length > 0 && (
-          <div className="sec"><h2>Data universe<span className="rule" /></h2>
-            <div className="universe">{entKeys.map((k) => (
-              <div className="ent" key={k}><div className="cat">{k}</div><ul>{(ents[k] || []).slice(0, 6).map((it: any, i: number) => <li key={i}>{it.name || String(it)}</li>)}</ul></div>
-            ))}</div>
-          </div>
-        )}
-
-        {chain.length > 0 && (
-          <div className="sec"><h2>Information supply chain<span className="rule" /></h2>
-            <div className="chain">{chain.slice(0, 6).map((s: any, i: number) => (
-              <Fragment key={i}><div className="step"><div className="t">{s.from} → {s.to}</div><div className="d">{s.data}</div></div>{i < Math.min(chain.length, 6) - 1 && <div className="arrow"><Icon d={I.arrow} /></div>}</Fragment>
-            ))}</div>
-          </div>
-        )}
-
-        <div className="sec"><h2>Technology inventory <span style={{ color: "var(--text-faint)", fontWeight: 400 }}>· {inv.length} real findings</span><span className="rule" /></h2>
-          {inv.length ? <div className="inv">{inv.map((r, i) => <div className="row" key={i}><span className="layer">{r.layer}</span><span className="val">{r.val}</span></div>)}</div>
-            : <div className="negative" style={{ margin: 0 }}><div className="neg-body">No technology findings captured.</div></div>}
-        </div>
-
-        <div className="sec"><h2>Corporate graph &amp; M&amp;A<span className="rule" /></h2>
-          {corp.length ? <div className="inv">{corp.map((c, i) => <div className="row" key={i}><span className="layer">{c.k}</span><span className="val">{c.name} <span style={{ color: "var(--text-faint)" }}>· {c.src}</span></span></div>)}</div>
-            : <div className="negative" style={{ margin: 0 }}><div className="checked">checked Wikidata · SEC EDGAR · GDELT</div><div className="neg-body">No parent, subsidiary, or M&amp;A event found — a grounded negative. Each one found becomes a new scan target.</div></div>}
+        <div className="sec"><h2>Information flow<span className="rule" /></h2>
+          <DataFlow flow={flow} />
         </div>
       </motion.div>
     </div>

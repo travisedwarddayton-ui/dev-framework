@@ -34,9 +34,81 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 
 
+import re as _re
+from urllib.parse import urlsplit as _urlsplit
+
+
+def _flow(state: dict) -> dict:
+    """Build a data-flow graph from the REAL captured findings — origin site →
+    each discovered service/store, edges labelled with the actual observed
+    request, nodes carrying forensic detail (every endpoint + status + source).
+    Grounded in captures; does NOT depend on the LLM synthesis."""
+    web = state.get("web_findings") or {}
+    raw = state.get("url") or state.get("company") or "target"
+    site = _urlsplit(raw if "://" in raw else "https://" + raw).netloc or raw
+    nodes = {"origin": {"id": "origin", "label": site, "type": "origin",
+                        "detail": ["scanned site — DOM rendered, JS executed"],
+                        "source": "web scan"}}
+    edges = []
+
+    def node(nid, label, typ, source):
+        nodes.setdefault(nid, {"id": nid, "label": label, "type": typ,
+                               "detail": [], "source": source})
+        return nodes[nid]
+
+    # APIs: group by host; each host = one node; forensic detail = its endpoints.
+    by_host: dict = {}
+    for f in web.get("apis", []):
+        ev = f.get("evidence", "")
+        m = _re.match(r"(GET|POST|PUT|DELETE|PATCH|WS)\s+([^\s]+)", ev)
+        host = (m.group(2).split("/")[0] if m else (f.get("name") or "api"))
+        by_host.setdefault(host, {"name": f.get("name"), "source": f.get("source"), "lines": []})
+        by_host[host]["lines"].append(ev)
+    for host, info in by_host.items():
+        nid = "svc:" + host
+        n = node(nid, info["name"] or host, "api", info["source"])
+        n["detail"] = info["lines"][:6]
+        n["host"] = host
+        labels = []
+        for ln in info["lines"]:
+            mm = _re.match(r"(GET|POST|PUT|DELETE|PATCH|WS)\s+\S*?/([A-Za-z0-9_\-]+)", ln)
+            if mm:
+                labels.append(f"{mm.group(1)} /{mm.group(2)}")
+        edges.append({"from": "origin", "to": nid,
+                      "label": labels[0] if labels else "api call",
+                      "extra": max(0, len(info["lines"]) - 1)})
+
+    for cat, typ, elabel in [("data_services", "data", "sends data →"),
+                             ("databases", "db", "reads/writes →"),
+                             ("cloud_providers", "cloud", "hosted on →")]:
+        for f in web.get(cat, []):
+            nid = f"{typ}:{f.get('name')}"
+            n = node(nid, f.get("name"), typ, f.get("source"))
+            n["detail"] = [f.get("evidence", "")]
+            edges.append({"from": "origin", "to": nid, "label": elabel, "extra": 0})
+
+    # corporate subsidiaries — each a related entity / new scan surface
+    for s in (state.get("corporate_findings") or {}).get("subsidiaries", []):
+        nid = "sub:" + s.get("entity", "")
+        n = node(nid, s.get("entity"), "sub", s.get("source"))
+        n["detail"] = [s.get("evidence", "")]
+        edges.append({"from": "origin", "to": nid, "label": "owns →", "extra": 0})
+
+    # canonical supply-chain edges (if the LLM synthesis ran) — richer labels
+    for fl in (state.get("supply_chain") or []):
+        if fl.get("from") and fl.get("to"):
+            a, b = "ent:" + fl["from"], "ent:" + fl["to"]
+            node(a, fl["from"], "entity", "canonical model")
+            node(b, fl["to"], "entity", "canonical model")
+            edges.append({"from": a, "to": b, "label": fl.get("data", "flow"), "extra": 0})
+
+    return {"nodes": list(nodes.values()), "edges": edges}
+
+
 def _findings(state: dict) -> dict:
     """Read findings straight from the live state — real or empty, never faked."""
     return {
+        "flow": _flow(state),
         "web": state.get("web_findings") or {},
         "job": state.get("job_findings") or {},
         "corporate": state.get("corporate_findings") or {},

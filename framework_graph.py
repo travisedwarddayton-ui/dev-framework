@@ -1002,7 +1002,15 @@ def resolve_canonical_entities(state: FrameworkState) -> dict:
     bundle = state.get("evidence_bundle", "")
     if not bundle or bundle == "(no evidence)":
         return {"canonical_entities": {t: [] for t in CANONICAL_ENTITY_TYPES}}
-    parsed = _llm_extract_model(bundle)
+    # Synthesis needs the model service. If it's down/unreachable, degrade
+    # HONESTLY — empty canonical model + a recorded reason — rather than crashing
+    # the whole run. We never fabricate entities to fill the gap.
+    try:
+        parsed = _llm_extract_model(bundle)
+    except Exception as e:
+        return {"canonical_entities": {t: [] for t in CANONICAL_ENTITY_TYPES},
+                "canonical_model": {"synthesis_skipped": f"model service unavailable: "
+                                    f"{type(e).__name__}: {str(e)[:120]}"}}
     ents = parsed.get("entities") or {}
     ents = {t: (ents.get(t) or []) for t in CANONICAL_ENTITY_TYPES}
     return {"canonical_entities": ents, "supply_chain": parsed.get("flows") or [],

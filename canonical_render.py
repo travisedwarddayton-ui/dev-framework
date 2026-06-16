@@ -191,6 +191,10 @@ def render_value_stream(model=None, out_dir=OUT_DIR, name="value_stream") -> str
                    fillcolor="#3d6b73", color="#2a4d53", fontcolor="white",
                    fontname="Helvetica-Bold", fontsize="12")
         for si in sysd.get("steps", []):
+            try:                       # LLM may return step indices as strings
+                si = int(si)
+            except (ValueError, TypeError):
+                continue
             if 0 <= si < len(step_ids):
                 A.add_edge(step_ids[si], nid, arrowhead="none", color="#9aa0a6")
         if sysd.get("desc"):
