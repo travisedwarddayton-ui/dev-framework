@@ -230,6 +230,7 @@ function NodeCard({ n }: { n: any }) {
   return (
     <div className={`dfd-node ${n.type}`}>
       <div className="dfd-head"><span className={`pill ${PILL_FOR[n.type] || "data"}`}>{n.type}</span><b>{n.label}</b></div>
+      {n.summary && <div className="dfd-summary">↗ sends: {n.summary}</div>}
       <div className="dfd-detail">{(n.detail || []).map((d: string, i: number) => <div key={i} className="dl">{d}</div>)}</div>
       <div className="src">↳ {n.source}</div>
     </div>

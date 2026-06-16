@@ -102,7 +102,49 @@ def _flow(state: dict) -> dict:
             node(b, fl["to"], "entity", "canonical model")
             edges.append({"from": a, "to": b, "label": fl.get("data", "flow"), "extra": 0})
 
-    return {"nodes": list(nodes.values()), "edges": edges}
+    flow_nodes = list(nodes.values())
+    _summarize_flows(flow_nodes)
+    return {"nodes": flow_nodes, "edges": edges}
+
+
+def _summarize_flows(nodes: list) -> None:
+    """Add a plain-language `summary` to each flow node: WHAT data is being sent,
+    interpreted by the model from the REAL service name + observed endpoints. The
+    prompt forbids invention ('purpose unclear from endpoint' when not clear), so
+    it interprets — it does not fabricate. No model up → no summary line (honest),
+    never a guessed one."""
+    targets = [n for n in nodes if n["type"] != "origin" and n.get("detail")]
+    if not targets:
+        return
+    try:
+        import json as _json
+        import re as _re2
+
+        from openai import OpenAI
+
+        from framework_graph import CANON_BASE_URL, CANON_MODEL, VLM_API_KEY
+        items = [{"id": n["id"], "service": n["label"], "type": n["type"],
+                  "calls": n["detail"][:4]} for n in targets]
+        prompt = (
+            "For each flow, write ONE short plain-language line stating WHAT "
+            "data/information the website sends to (or exchanges with) that service, "
+            "based ONLY on the service name and the observed endpoints/methods. Be "
+            "concrete and specific (e.g. 'Lead/contact form submissions to the CRM', "
+            "'Pageview + click analytics events', 'Fetches CMS page content'). If the "
+            "endpoints don't make it clear, answer exactly 'purpose unclear from "
+            "endpoint'. Do NOT invent capabilities. Return STRICT JSON mapping id → "
+            "line: {\"<id>\":\"<line>\"}.\n\nFLOWS:\n" + _json.dumps(items))
+        c = OpenAI(base_url=CANON_BASE_URL, api_key=VLM_API_KEY, timeout=60.0)
+        r = c.chat.completions.create(model=CANON_MODEL, temperature=0, max_tokens=700,
+                                      messages=[{"role": "user", "content": prompt}])
+        m = _re2.search(r"\{.*\}", r.choices[0].message.content or "", _re2.S)
+        summ = _json.loads(m.group(0)) if m else {}
+        for n in targets:
+            line = summ.get(n["id"])
+            if line:
+                n["summary"] = line
+    except Exception:
+        pass  # honest: no summary rather than a fabricated one
 
 
 def _findings(state: dict) -> dict:
