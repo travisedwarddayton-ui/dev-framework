@@ -272,6 +272,12 @@ function Analysis({ findings, conn, onRun }: { findings: any; conn: Conn; onRun:
   const flow = findings.flow || { nodes: [], edges: [] };
   const ents = findings.canonical_entities || {};
   const entKeys = Object.keys(ents).filter((k) => (ents[k] || []).length);
+  const web = findings.web || {}, job = findings.job || {}, corp = findings.corporate || {};
+  const coverage = [
+    { name: "Web scan", items: [["APIs", (web.apis || []).length], ["Cloud providers", (web.cloud_providers || []).length], ["Data services", (web.data_services || []).length], ["Databases", (web.databases || []).length]] },
+    { name: "Job scan", items: [["Roles", (job.roles || []).length], ["Tech stack", (job.tech_stack || []).length], ["Missions", (job.missions || []).length]] },
+    { name: "Corporate", items: [["Ownership", (corp.ownership || []).length], ["Subsidiaries", (corp.subsidiaries || []).length], ["M&A events", (corp.ma_events || []).length]] },
+  ];
   return (
     <div className="analysis">
       <motion.div className="report" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
@@ -279,6 +285,18 @@ function Analysis({ findings, conn, onRun }: { findings: any; conn: Conn; onRun:
         <div className="confidence" style={{ marginBottom: 26 }}>
           Each node is a discovered system; each edge is an <em>observed</em> data flow, labelled with the actual request. Built from live captures{entKeys.length ? " + the canonical model" : " (canonical synthesis offline this run — flows shown are the real observed ones)"}.
         </div>
+
+        <div className="sec"><h2>Detector coverage <span style={{ color: "var(--text-faint)", fontWeight: 400 }}>· every check ran; 0 = grounded negative</span><span className="rule" /></h2>
+          <div className="coverage">{coverage.map((g) => (
+            <div className="cov-group" key={g.name}>
+              <div className="cov-h">{g.name}</div>
+              <div className="cov-chips">{g.items.map(([l, n]) => (
+                <span className={`chip ${(n as number) ? "hit" : "zero"}`} key={l as string}>{l}<b>{n as number}</b></span>
+              ))}</div>
+            </div>
+          ))}</div>
+        </div>
+
         <div className="sec"><h2>Information flow<span className="rule" /></h2>
           <DataFlow flow={flow} />
         </div>

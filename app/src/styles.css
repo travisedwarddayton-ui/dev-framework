@@ -343,3 +343,16 @@ body {
   padding: 6px 9px; background: rgba(116,247,196,0.07); border-radius: 7px;
   border: 1px solid rgba(116,247,196,0.16); }
 .dfd-summary::first-letter { text-transform: uppercase; }
+
+/* detector coverage — shows every check ran, incl. grounded-zero categories */
+.coverage { display: flex; flex-wrap: wrap; gap: 22px; }
+.cov-group { flex: 1; min-width: 220px; }
+.cov-h { font-family: var(--font-mono); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 9px; }
+.cov-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 8px;
+  font-size: 11.5px; border: 1px solid var(--line); }
+.chip b { font-family: var(--font-mono); font-size: 11px; }
+.chip.hit { background: rgba(116,247,196,0.08); border-color: rgba(116,247,196,0.25); color: var(--text); }
+.chip.hit b { color: var(--signal); }
+.chip.zero { background: var(--surface); color: var(--text-faint); }
+.chip.zero b { color: var(--text-faint); }
