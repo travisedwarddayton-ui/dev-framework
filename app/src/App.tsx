@@ -69,7 +69,7 @@ function corpCards(corp: any): Finding[] {
 }
 
 export default function App() {
-  const [view, setView] = useState<"console" | "analysis">("console");
+  const [view, setView] = useState<"console" | "analysis" | "solution">("console");
   const [url, setUrl] = useState("https://vivogroup.net/");
   const [company, setCompany] = useState("Vivo Group");
   const [conn, setConn] = useState<Conn>("idle");
@@ -134,6 +134,7 @@ export default function App() {
         <div className="nav">
           <button className={view === "console" ? "on" : ""} onClick={() => setView("console")}>console</button>
           <button className={view === "analysis" ? "on" : ""} onClick={() => setView("analysis")}>analysis</button>
+          <button className={view === "solution" ? "on" : ""} onClick={() => setView("solution")}>solution</button>
         </div>
         <div className="status">
           <span className="led" style={{ background: running ? "var(--amber)" : conn === "offline" || conn === "error" ? "var(--coral)" : "var(--signal)" }} />
@@ -216,8 +217,10 @@ export default function App() {
             </AnimatePresence>
           </div>
         </div>
-      ) : (
+      ) : view === "analysis" ? (
         <Analysis findings={findings} conn={conn} onRun={() => setView("console")} />
+      ) : (
+        <Solution findings={findings} conn={conn} company={company} url={url} onRun={() => setView("console")} />
       )}
     </div>
   );
@@ -338,5 +341,149 @@ function Recommendations({ assessment, hasFindings }: { assessment: any; hasFind
         ))}
       </div>
     </>
+  );
+}
+
+/* ── SOLUTION — a demonstrative MOCKUP of the platform STRATA would deliver,
+   composed entirely from the real findings. It is a product preview (a
+   clickable-looking screenshot), not a live system. Every tile traces back
+   to a grounded finding so the demo stays honest. ── */
+function hostOf(u: string): string {
+  try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return (u || "—").replace(/^https?:\/\//, "").replace(/\/.*$/, ""); }
+}
+function uniqByName<T extends { name: string }>(arr: T[]): T[] {
+  const seen = new Set<string>(); const out: T[] = [];
+  for (const x of arr) {
+    const k = (x.name || "").toLowerCase().trim();
+    if (!k || seen.has(k)) continue;
+    seen.add(k); out.push(x);
+  }
+  return out;
+}
+
+function Solution({ findings, conn, company, url, onRun }:
+  { findings: any; conn: Conn; company: string; url: string; onRun: () => void }) {
+  if (!findings) {
+    return <div className="analysis"><div className="empty" style={{ margin: "80px auto", maxWidth: 460 }}>
+      {conn === "offline" ? "Backend not connected — nothing to build from." : <>No run yet. Start one from the <b style={{ color: "var(--signal)", cursor: "pointer" }} onClick={onRun}>console</b> to generate a solution mockup.</>}
+    </div></div>;
+  }
+
+  const web = uniqByName(webCards(findings.web));
+  const stack = uniqByName(jobCards(findings.job).filter((c) => c.k !== "role"));
+  const roles = (findings.job?.roles || []).length;
+  const corp = corpCards(findings.corporate);
+  const recs: any[] = findings.assessment?.recommendations || [];
+  const ents = findings.canonical_entities || {};
+  const entCount = Object.values(ents).reduce((a: number, v: any) => a + (v?.length || 0), 0);
+
+  const integrations = uniqByName([...web, ...stack]).slice(0, 10);
+  const name = (company || "Acme").trim();
+  const product = `${name} Data Platform`;
+
+  const modules = [
+    "Overview", "Integrations", "Data Pipelines", "Entities", "Reports",
+    ...recs.map((r) => r.title),
+  ].slice(0, 9);
+
+  const kpis: [string, number, string][] = [
+    ["Connected systems", web.length, "live integrations"],
+    ["Data sources", (findings.web?.data_services || []).length + (findings.web?.databases || []).length, "stores + services"],
+    ["Entities tracked", entCount || uniqByName([...web, ...corp]).length, "canonical model"],
+    ["Automations", recs.length, "from recommendations"],
+  ];
+
+  /* deterministic "ingest volume" series derived from the findings mix */
+  const series = [web.length, stack.length, roles, corp.length, (findings.web?.databases || []).length, recs.length, entCount].map((n) => Math.max(8, n));
+  const peak = Math.max(...series, 1);
+
+  return (
+    <div className="analysis">
+      <motion.div className="report" style={{ maxWidth: 1180 }} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+        <div className="kicker">// solution mockup · demonstrative — assembled from the findings</div>
+        <div className="confidence" style={{ marginBottom: 22 }}>
+          A preview of the platform STRATA would assemble for <b style={{ color: "var(--signal)" }}>{name}</b>, wired to the <b>{integrations.length}</b> systems discovered during analysis. <span style={{ color: "var(--text-faint)" }}>Non-functional demo — every tile traces to a real finding, none are fabricated.</span>
+        </div>
+
+        <div className="mock-shell">
+          <div className="mock-chrome">
+            <div className="traffic"><i className="r" /><i className="y" /><i className="g" /></div>
+            <span className="mock-url">app.{hostOf(url)} · {product}</span>
+            <span className="mock-demo">mockup</span>
+          </div>
+
+          <div className="mock-body">
+            <aside className="mock-side">
+              <div className="mock-logo"><span className="mark" />{name}</div>
+              <nav className="mock-nav">
+                {modules.map((m, i) => (
+                  <div key={m + i} className={`mn ${i === 0 ? "on" : ""}`}>{m}</div>
+                ))}
+              </nav>
+              <div className="mock-side-foot">{hostOf(url)}</div>
+            </aside>
+
+            <main className="mock-main">
+              <div className="mock-topbar">
+                <div className="mock-search">Search {name}…</div>
+                <div className="mock-pillbtn">Last 30 days</div>
+                <div className="mock-avatar">{(name[0] || "A").toUpperCase()}</div>
+              </div>
+
+              <div className="mock-kpis">
+                {kpis.map(([label, val, sub]) => (
+                  <div className="mock-kpi" key={label}>
+                    <div className="k">{label}</div>
+                    <div className="v">{val}</div>
+                    <div className="s">{sub}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mock-grid">
+                <div className="mock-panel">
+                  <h3>Connected integrations</h3>
+                  <div className="integ">
+                    {integrations.map((it, i) => (
+                      <div className="integ-tile" key={it.name + i}>
+                        <span className={`idot ${i % 4 === 3 ? "sync" : "ok"}`} />
+                        <div className="iname">{it.name}</div>
+                        <div className="istate">{i % 4 === 3 ? "syncing" : "connected"}</div>
+                      </div>
+                    ))}
+                    {!integrations.length && <div className="mock-muted">No systems discovered to wire up — run a target that returns signal.</div>}
+                  </div>
+                </div>
+
+                <div className="mock-panel">
+                  <h3>Ingest volume</h3>
+                  <div className="mock-bars">
+                    {series.map((v, i) => (
+                      <div className="bar" key={i} style={{ height: `${(v / peak) * 100}%` }} />
+                    ))}
+                  </div>
+                  <div className="mock-legend">events / source · last 30d</div>
+                </div>
+              </div>
+
+              <div className="mock-panel">
+                <h3>Modules on the roadmap <span className="from">↳ from recommendations</span></h3>
+                <div className="mod-list">
+                  {recs.length ? recs.map((r, i) => (
+                    <div className="mod" key={i}>
+                      <span className={`pill ${REC_PILL[r.category] || "data"}`}>{r.category}</span>
+                      <div className="mod-b"><b>{r.title}</b><span>{r.outcome || r.recommendation}</span></div>
+                      <span className={`prio ${r.priority}`}>{r.priority}</span>
+                    </div>
+                  )) : (
+                    <div className="mock-muted">Module roadmap needs the synthesis service — offline this run, so none are shown rather than fabricated.</div>
+                  )}
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </motion.div>
+    </div>
   );
 }

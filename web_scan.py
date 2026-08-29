@@ -449,6 +449,55 @@ CONN_SCHEME_DB = {
     "clickhouse": "ClickHouse",
 }
 
+# additional managed-DB / DBaaS / search / vector host substrings. These flow
+# through asset_hosts (runtime request hosts are pushed there) and DNS aliases.
+DATABASE_SIGS += [
+    ("documents.azure.com", "Azure Cosmos DB"),
+    ("cache.amazonaws.com", "AWS ElastiCache (Redis)"),
+    ("redislabs.com", "Redis Cloud"), ("redis-cloud.com", "Redis Cloud"),
+    ("upstash.io", "Upstash (Redis/Vector)"),
+    ("mongodb.com", "MongoDB Atlas"), ("data.mongodb-api.com", "MongoDB Atlas Data API"),
+    ("cockroachlabs.cloud", "CockroachDB Cloud"),
+    ("redshift.amazonaws.com", "AWS Redshift"),
+    ("bigquery.googleapis.com", "Google BigQuery"),
+    ("timescale.com", "TimescaleDB"), ("aivencloud.com", "Aiven"),
+    ("xata.sh", "Xata (PostgreSQL)"), ("turso.io", "Turso (libSQL)"),
+    ("fauna.com", "Fauna"), ("singlestore.com", "SingleStore"),
+    ("couchbase.com", "Couchbase Capella"),
+    ("pinecone.io", "Pinecone (vector)"), ("weaviate.network", "Weaviate (vector)"),
+    ("weaviate.cloud", "Weaviate (vector)"), ("qdrant.io", "Qdrant (vector)"),
+    ("typesense.net", "Typesense"), ("algolia", "Algolia"),
+    ("meilisearch", "Meilisearch"), ("prisma-data.net", "Prisma Data Proxy"),
+    ("firebasedatabase.app", "Firebase Realtime DB"),
+]
+
+# DATABASE-AS-API URL signatures: managed DB / search / vector services that
+# answer queries DIRECTLY from the browser over HTTP. Matched against the
+# runtime-captured network requests (and inline endpoints) — these are the only
+# genuine "database calls" observable client-side; everything else is behind the
+# backend API and is correctly reported as a grounded zero.
+DB_API_URL_SIGS = [
+    ("/rest/v1/", "Supabase / PostgREST (PostgreSQL)"),
+    (".supabase.co", "Supabase (PostgreSQL)"), (".supabase.in", "Supabase (PostgreSQL)"),
+    ("firestore.googleapis.com", "Google Firestore"),
+    (":runquery", "Google Firestore"), (":batchget", "Google Firestore"),
+    ("firebaseio.com", "Firebase Realtime DB"),
+    ("firebasedatabase.app", "Firebase Realtime DB"),
+    ("data.mongodb-api.com", "MongoDB Atlas Data API"),
+    ("/action/find", "MongoDB Atlas Data API"), ("/action/aggregate", "MongoDB Atlas Data API"),
+    ("/v1/graphql", "Hasura GraphQL (PostgreSQL)"),
+    ("/_search", "Elasticsearch / OpenSearch"), ("/_msearch", "Elasticsearch / OpenSearch"),
+    (".es.amazonaws.com", "AWS OpenSearch/Elasticsearch"),
+    (".algolia.net", "Algolia"), (".algolianet.com", "Algolia"),
+    (".typesense.net", "Typesense"), ("/indexes/", "Meilisearch / Typesense search"),
+    ("/_all_docs", "CouchDB"), ("/_changes", "CouchDB"),
+    (".upstash.io", "Upstash (Redis/Vector)"),
+    (".turso.io", "Turso (libSQL)"), (".xata.sh", "Xata (PostgreSQL)"),
+    ("db.fauna.com", "Fauna"),
+    (".pinecone.io", "Pinecone (vector)"), (".weaviate.network", "Weaviate (vector)"),
+    (".weaviate.cloud", "Weaviate (vector)"), (".qdrant.io", "Qdrant (vector)"),
+]
+
 
 def _dedup(findings: list) -> list:
     out, seen = [], set()
@@ -514,9 +563,23 @@ def detect_databases(obs: dict) -> list:
         scheme = cs.split("://", 1)[0].lower()
         name = CONN_SCHEME_DB.get(scheme, f"{scheme} (connection string)")
         f.append({"name": name, "evidence": cs, "source": "connection string leak"})
+    # database-as-API: managed DB / search / vector services queried DIRECTLY
+    # from the rendered DOM at runtime. This is where real client-side
+    # "database calls" surface — scan the captured network requests' URLs.
+    for c in obs.get("network_apis", []) or []:
+        u = (c.get("url") or "").lower()
+        for needle, name in DB_API_URL_SIGS:
+            if needle in u:
+                f.append({"name": name,
+                          "evidence": f"{c.get('method', 'GET')} {c.get('url')}".strip(),
+                          "source": "DOM runtime DB-API call"})
     for ep in obs.get("endpoints", []):
+        low = ep.lower()
         for needle, name in DATABASE_SIGS:
-            if needle in ep.lower():
+            if needle in low:
+                f.append({"name": name, "evidence": ep, "source": "inline endpoint"})
+        for needle, name in DB_API_URL_SIGS:
+            if needle in low:
                 f.append({"name": name, "evidence": ep, "source": "inline endpoint"})
     return _dedup(f)
 

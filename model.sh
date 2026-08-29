@@ -34,13 +34,21 @@ case "${1:-}" in
     stop_gpu
     ( cd "$HERE" && nohup ./serve_vlm.sh > /tmp/vlm-serve.log 2>&1 & )
     wait_ready http://127.0.0.1:8001/v1/models ;;
+  vlmocr)
+    stop_gpu
+    ( cd "$HERE" && nohup ./serve_vlm_ocr.sh > /tmp/vlmocr-serve.log 2>&1 & )
+    wait_ready http://127.0.0.1:8001/v1/models ;;
   embed)
     stop_gpu
     ( cd "$HERE" && nohup ./serve_embed.sh > /tmp/embed-serve.log 2>&1 & )
     wait_ready http://127.0.0.1:8002/v1/models ;;
   coder)
     stop_gpu
-    nohup /mnt/projects/dev/local-llm-server/serve.sh > /tmp/coder-serve.log 2>&1 &
+    # Same env as the vllm-chat.service toolparser.conf drop-in — the swap
+    # path must not silently strip tool calling / context / VRAM headroom
+    # (hermes parser for Hermes-Agent + cao; 0.89 leaves room for hhem-gate).
+    TOOL_PARSER=hermes MAX_MODEL_LEN=24576 GPU_MEM_UTIL=0.89 \
+      nohup /mnt/projects/dev/local-llm-server/serve.sh > /tmp/coder-serve.log 2>&1 &
     wait_ready http://127.0.0.1:8000/v1/models ;;
   status)
     nvidia-smi --query-gpu=memory.used,memory.free --format=csv,noheader
